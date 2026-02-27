@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>斗地主·至尊 AI 修复版</title>
+    <style>
+        :root {
+            --casino-green: radial-gradient(circle, #1a5e3a 0%, #0d3b25 100%);
+            --card-w: 60px; --card-h: 85px;
+            --card-overlap: -10px; 
+        }
+        body { margin: 0; background: var(--casino-green); color: white; font-family: "Microsoft YaHei", sans-serif; height: 100vh; overflow: hidden; }
+
+        #start-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8); display: flex; justify-content: center; align-items: center;
+            z-index: 1000;
+        }
+        .big-btn {
+            padding: 20px 50px; font-size: 28px; background: #f1c40f; color: #333;
+            border-radius: 50px; border: none; cursor: pointer; font-weight: bold;
+            box-shadow: 0 0 20px #f1c40f;
+        }
+
+        header { background: rgba(0,0,0,0.5); padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; }
+        .game-area { display: flex; height: calc(100vh - 180px); position: relative; }
+        
+        .ai-side { width: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        .ai-cards-vertical { display: flex; flex-direction: column; margin-top: -40px; }
+        .card.back { width: 45px; height: 65px; background: #2c3e50; border: 1px solid white; border-radius: 4px; margin-bottom: -50px; }
+
+        .table-center { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        .played-area { height: 120px; display: flex; gap: 8px; align-items: center; }
+
+        .player-section { position: fixed; bottom: 0; width: 100%; height: 180px; background: rgba(0,0,0,0.3); display: flex; flex-direction: column; align-items: center; }
+        .hand-display { display: flex; justify-content: center; padding-top: 30px; height: 100px; width: 100%; overflow-x: auto; }
+
+        .card { 
+            width: var(--card-w); height: var(--card-h); background: white; border-radius: 6px; 
+            color: black; position: relative; box-shadow: 2px 2px 5px rgba(0,0,0,0.5); 
+            cursor: pointer; user-select: none; margin-left: var(--card-overlap); border: 1px solid #999;
+            display: flex; flex-direction: column; justify-content: space-between; padding: 5px; flex-shrink: 0;
+        }
+        .card:first-child { margin-left: 0; }
+        .card.selected { transform: translateY(-25px); border: 2.5px solid #3498db; z-index: 10; }
+        .card.red { color: #d63031; }
+        .card .suit { font-size: 24px; text-align: center; }
+
+        .controls { display: flex; gap: 10px; margin-bottom: 10px; }
+        button.game-btn { padding: 8px 20px; border-radius: 20px; border: none; font-weight: bold; cursor: pointer; color: white; }
+        
+        .active-glow { box-shadow: 0 0 25px 8px rgba(255, 255, 255, 0.4); border-radius: 10px; }
+        .timer { font-size: 22px; color: #f1c40f; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="start-overlay">
+    <button id="btn-main" class="big-btn">开始游戏 START</button>
+</div>
+
+<header>
+    <div id="turn-info">等待开始...</div>
+    <div class="timer">⏳ <span id="time-left">15</span>s</div>
+    <div>
+        <button id="btn-pause" style="background:#e67e22; color:white; border:none; padding:5px 12px; border-radius:5px;">暂停游戏</button>
+        <button onclick="location.reload()" style="background:#555; color:white; border:none; padding:5px 10px; border-radius:5px;">重新开始</button>
+        <button id="btn-music" style="background:#8e44ad; color:white; border:none; padding:5px 10px; border-radius:5px; margin-left:5px;">🎵 音乐: 关</button>
+    </div>
+</header>
+
+<div class="game-area">
+    <div id="ai-left-zone" class="ai-side">
+        <div id="ai-left-hand" class="ai-cards-vertical"></div>
+        <div id="msg-left" style="color: #f1c40f; font-weight:bold; margin-top:50px;"></div>
+    </div>
+    <div class="table-center">
+        <div id="table-display" class="played-area"></div>
+    </div>
+    <div id="ai-right-zone" class="ai-side">
+        <div id="ai-right-hand" class="ai-cards-vertical"></div>
+        <div id="msg-right" style="color: #f1c40f; font-weight:bold; margin-top:50px;"></div>
+    </div>
+</div>
+
+<div class="player-section" id="player-zone">
+    <div id="player-hand" class="hand-display"></div>
+    <div class="controls">
+        <button class="game-btn" style="background:#7f8c8d" onclick="deselect()">重置</button>
+        <button id="btn-pass" class="game-btn" style="background:#34495e">不出 Pass</button>
+        <button id="btn-play" class="game-btn" style="background:#e74c3c">出牌 Play</button>
+    </div>
+</div>
+
+<audio id="bgm" loop src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3"></audio>
+
+<script>
+const RankMap = {'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9,'10':10,'J':11,'Q':12,'K':13,'A':14,'2':15,'小王':16,'大王':17};
+const Suits = ['♠','♥','♣','♦'];
+let hands = { player: [], left: [], right: [] };
+let lastPlay = null; 
+let currentTurn = 'player';
+let timer = 15;
+let timerId = null;
+let gameStarted = false;
+let gamePaused = false;
+
+// --- 初始化 ---
+function init() {
+    let deck = [];
+    for(let r in RankMap) {
+        if(r.includes('王')) deck.push({ rank: r, value: RankMap[r], suit: '🃏', color: r==='大王'?'red':'black' });
+        else Suits.forEach(s => deck.push({ rank: r, value: RankMap[r], suit: s, color: (s==='♥'||s==='♦')?'red':'black' }));
+    }
+    deck.sort(() => Math.random() - 0.5);
+    hands.player = deck.splice(0, 18).sort((a,b)=>a.value-b.value);
+    hands.left = deck.splice(0, 18);
+    hands.right = deck.splice(0, 18);
+    renderCards();
+}
+
+// 暂停功能
+document.getElementById('btn-pause').onclick = function() {
+    if(!gameStarted) return;
+    gamePaused = !gamePaused;
+    this.innerText = gamePaused ? "继续游戏" : "暂停游戏";
+    document.getElementById('start-overlay').style.display = gamePaused ? 'flex' : 'none';
+    document.getElementById('btn-main').innerText = gamePaused ? "游戏暂停中..." : "开始游戏 START";
+};
+
+document.getElementById('btn-main').onclick = function() {
+    if(gamePaused) { document.getElementById('btn-pause').click(); return; }
+    document.getElementById('start-overlay').style.display = 'none';
+    gameStarted = true;
+    startTurn('player');
+};
+
+// 牌型判定
+function analyzeCards(cards) {
+    if (!cards || cards.length === 0) return null;
+    cards.sort((a, b) => a.value - b.value);
+    const len = cards.length;
+    const v = cards.map(c => c.value);
+    const counts = {};
+    v.forEach(x => counts[x] = (counts[x] || 0) + 1);
+    const countValues = Object.values(counts).sort((a,b)=>b-a);
+
+    if (len === 2 && v[0] === 16 && v[1] === 17) return { type: 'rocket', value: 99, len: 2 };
+    if (len === 4 && countValues[0] === 4) return { type: 'bomb', value: v[0], len: 4 };
+    if (len === 1) return { type: 'single', value: v[0], len: 1 };
+    if (len === 2 && v[0] === v[1]) return { type: 'pair', value: v[0], len: 2 };
+    if (len === 3 && v[0] === v[2]) return { type: 'triple', value: v[0], len: 3 };
+    if (len === 4 && countValues[0] === 3) return { type: '3+1', value: Number(Object.keys(counts).find(k=>counts[k]===3)), len: 4 };
+    if (len === 5 && countValues[0] === 3 && countValues[1] === 2) return { type: '3+2', value: Number(Object.keys(counts).find(k=>counts[k]===3)), len: 5 };
+    if (len >= 5 && countValues.every(x=>x===1) && v[len-1] < 15) {
+        if (v[len-1] - v[0] === len - 1) return { type: 'straight', value: v[0], len: len };
+    }
+    if (len >= 6 && len % 2 === 0 && Object.values(counts).every(x=>x===2) && v[len-1] < 15) {
+        if (v[len-1] - v[0] === (len/2 - 1)) return { type: 'double_straight', value: v[0], len: len };
+    }
+    return null;
+}
+
+function canBeat(play, target) {
+    if (!target) return true;
+    if (play.type === 'rocket') return true;
+    if (play.type === 'bomb' && target.type !== 'rocket' && target.type !== 'bomb') return true;
+    if (play.type === target.type && play.len === target.len) return play.value > target.value;
+    return false;
+}
+
+// 自动出牌/跳过 (修复倒计时0秒不动的关键)
+function autoPlaySmallest() {
+    if(currentTurn !== 'player') return;
+    
+    // 如果上家没牌或是自己，必须出一张最小的
+    if (!lastPlay || lastPlay.owner === 'player') {
+        const smallest = hands.player[0];
+        executeMove({ type: 'single', value: smallest.value, len: 1, cards: [smallest] });
+    } else {
+        // 否则自动跳过
+        nextMove();
+    }
+}
+
+function startTurn(p) {
+    if(!gameStarted || gamePaused) return;
+    currentTurn = p;
+    timer = 15;
+    document.getElementById('time-left').innerText = timer;
+    document.getElementById('turn-info').innerText = p === 'player' ? "该你了" : `AI思考中...`;
+    
+    document.querySelectorAll('.ai-side, #player-zone').forEach(el => el.classList.remove('active-glow'));
+    if(p === 'player') document.getElementById('player-zone').classList.add('active-glow');
+    else document.getElementById(`ai-${p}-zone`).classList.add('active-glow');
+
+    startTimer();
+    if(p !== 'player') setTimeout(aiAction, 1200);
+}
+
+function startTimer() {
+    clearInterval(timerId);
+    timerId = setInterval(() => {
+        if(gamePaused) return;
+        timer--;
+        if(timer < 0) timer = 0; // 强制保底
+        document.getElementById('time-left').innerText = timer;
+        
+        if(timer <= 0) {
+            clearInterval(timerId);
+            if(currentTurn === 'player') {
+                autoPlaySmallest(); // 触发自动逻辑
+            }
+        }
+    }, 1000);
+}
+
+// --- 玩家出牌逻辑修复 ---
+document.getElementById('btn-play').onclick = () => {
+    if(currentTurn !== 'player' || gamePaused) return;
+    
+    // 关键点：使用 Number 强制转换 dataset 属性，确保比对成功
+    const selectedNodes = document.querySelectorAll('.card.selected');
+    const selected = Array.from(selectedNodes).map(el => {
+        const val = Number(el.dataset.val);
+        const suit = el.dataset.suit;
+        return hands.player.find(c => c.value === val && c.suit === suit);
+    }).filter(c => c !== undefined);
+
+    if (selected.length === 0) return;
+
+    const move = analyzeCards(selected);
+    if(!move) {
+        alert("非法牌型！顺子/连对禁2和王。");
+        return;
+    }
+    
+    const target = (lastPlay && lastPlay.owner !== 'player') ? lastPlay : null;
+    if(canBeat(move, target)) {
+        executeMove({...move, cards: selected});
+    } else {
+        alert("牌太小或牌型不匹配！");
+    }
+};
+
+function executeMove(move) {
+    clearInterval(timerId); // 出牌后立即停止计时
+    lastPlay = { ...move, owner: currentTurn };
+    hands[currentTurn] = hands[currentTurn].filter(c => !move.cards.includes(c));
+    
+    if(hands[currentTurn].length === 0) {
+        setTimeout(() => { alert(currentTurn === 'player' ? "你赢了！" : "AI赢了！"); location.reload(); }, 100);
+        return;
+    }
+    
+    renderCards();
+    setTimeout(nextMove, 500);
+}
+
+function nextMove() {
+    const seq = ['player', 'right', 'left'];
+    let nextIdx = (seq.indexOf(currentTurn) + 1) % 3;
+    startTurn(seq[nextIdx]);
+}
+
+function aiAction() {
+    if(gamePaused) return;
+    const hand = hands[currentTurn].sort((a,b)=>a.value - b.value);
+    let bestMove = null;
+    const moves = findAllLegalMoves(hand);
+
+    if (!lastPlay || lastPlay.owner === currentTurn) {
+        bestMove = moves.find(m => m.type === 'straight') || moves.find(m => m.type === 'pair') || moves[0];
+    } else {
+        const possible = moves.filter(m => canBeat(m, lastPlay));
+        if (possible.length > 0) bestMove = possible[0];
+    }
+
+    if(bestMove) {
+        document.getElementById(`msg-${currentTurn}`).innerText = "出牌";
+        executeMove(bestMove);
+    } else {
+        document.getElementById(`msg-${currentTurn}`).innerText = "要不起";
+        setTimeout(nextMove, 800);
+    }
+}
+
+function findAllLegalMoves(hand) {
+    let res = [];
+    hand.forEach(c => res.push({type:'single', value:c.value, len:1, cards:[c]}));
+    for(let i=0; i<hand.length-1; i++) {
+        if(hand[i].value === hand[i+1].value) 
+            res.push({type:'pair', value:hand[i].value, len:2, cards:[hand[i], hand[i+1]]});
+    }
+    return res;
+}
+
+function renderCards() {
+    const ph = document.getElementById('player-hand'); ph.innerHTML = '';
+    hands.player.forEach(c => {
+        const div = document.createElement('div');
+        div.className = `card ${c.color}`;
+        div.innerHTML = `<div>${c.rank}</div><div class="suit">${c.suit}</div><div style="transform:rotate(180deg)">${c.rank}</div>`;
+        div.dataset.val = c.value; 
+        div.dataset.suit = c.suit;
+        div.onclick = () => { if(!gamePaused && currentTurn === 'player') div.classList.toggle('selected'); };
+        ph.appendChild(div);
+    });
+
+    const renderAI = (id, count) => {
+        const el = document.getElementById(id); el.innerHTML = '';
+        for(let i=0; i<count; i++) el.appendChild(Object.assign(document.createElement('div'), {className:'card back'}));
+    };
+    renderAI('ai-left-hand', hands.left.length);
+    renderAI('ai-right-hand', hands.right.length);
+
+    const table = document.getElementById('table-display'); table.innerHTML = '';
+    if(lastPlay) {
+        lastPlay.cards.forEach(c => {
+            const div = document.createElement('div');
+            div.className = `card ${c.color}`;
+            div.style.marginLeft = '5px';
+            div.innerHTML = `<div>${c.rank}</div><div class="suit">${c.suit}</div><div style="transform:rotate(180deg)">${c.rank}</div>`;
+            table.appendChild(div);
+        });
+    }
+}
+
+document.getElementById('btn-pass').onclick = () => {
+    if(currentTurn === 'player' && !gamePaused && lastPlay && lastPlay.owner !== 'player') {
+        deselect();
+        nextMove();
+    }
+};
+
+function deselect() { document.querySelectorAll('.card.selected').forEach(el => el.classList.remove('selected')); }
+
+document.getElementById('btn-music').onclick = function() {
+    const m = document.getElementById('bgm');
+    if(m.paused) { m.play(); this.innerText = "🎵 音乐: 开"; }
+    else { m.pause(); this.innerText = "🎵 音乐: 关"; }
+};
+
+init();
+</script>
+</body>
+</html>
